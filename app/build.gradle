@@ -1,0 +1,12 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'app.kyvi'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'app.kyvi'
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName '0.1'
+    }
+}
