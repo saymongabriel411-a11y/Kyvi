@@ -10,3 +10,5 @@ android {
         versionName '0.4'
     }
 }
+// Roda os testes do core em todo build
+tasks.configureEach { if (name == 'preBuild') dependsOn ':core:test' }
