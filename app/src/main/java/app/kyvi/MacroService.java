@@ -16,6 +16,9 @@ import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
+import app.kyvi.core.Control;
+import app.kyvi.core.Profile;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -80,15 +83,16 @@ public class MacroService extends AccessibilityService {
         });
         mode = tool("▶ Jogar", this::toggle);
         mode.setBackground(Ui.round(color(), 32));
+        tool("Duplicar", this::duplicate);
         tool("Apagar", this::removeSelected);
+        tool("Opacidade", this::opacity);
         tool("⏮", () -> media(KeyEvent.KEYCODE_MEDIA_PREVIOUS));
         tool("⏯", () -> media(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
         tool("⏭", () -> media(KeyEvent.KEYCODE_MEDIA_NEXT));
         tool("✕", this::close);
         windows.addView(panel, p);
-        for (String item : prefs.getString("pts_" + game, "").split(";")) {
-            String[] v = item.split(",");
-            if (v.length == 3) add(Integer.parseInt(v[0]), Integer.parseInt(v[1]), Integer.parseInt(v[2]));
+        for (Control c : Profile.INSTANCE.decode(prefs.getString("pts_" + game, ""))) {
+            add(c.getX(), c.getY(), c.getKey());
         }
     }
 
@@ -98,13 +102,33 @@ public class MacroService extends AccessibilityService {
         save();
     }
 
+    private void duplicate() {
+        if (playing || selected == null || selected.key == JOY) {
+            toast("Toque em uma tecla na tela para duplicar");
+            return;
+        }
+        add(selected.params.x + SIZE, selected.params.y, 0);
+        save();
+    }
+
+    private void opacity() {
+        float now = prefs.getFloat("alpha", 1f);
+        float next = now > 0.8f ? 0.65f : now > 0.5f ? 0.35f : 1f;
+        prefs.edit().putFloat("alpha", next).apply();
+        for (Point point : points) point.view.setAlpha(next);
+    }
+
+    private void toast(String text) {
+        Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
+    }
+
     private TextView tool(String text, Runnable action) {
         TextView button = label(text);
         button.setBackground(Ui.round(Ui.CARD, 32));
-        button.setPadding(24, 0, 24, 0);
+        button.setPadding(20, 0, 20, 0);
         button.setOnClickListener(v -> action.run());
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, 90);
-        p.setMargins(5, 0, 5, 0);
+        p.setMargins(4, 0, 4, 0);
         tools.addView(button, p);
         return button;
     }
@@ -175,6 +199,7 @@ public class MacroService extends AccessibilityService {
         point.view.setWidth(SIZE);
         point.view.setHeight(SIZE);
         point.view.setBackground(circle(color() & 0xAAFFFFFF));
+        point.view.setAlpha(prefs.getFloat("alpha", 1f));
         point.params = params(x, y);
         touch(point.view, point.view, point.params, () -> {
             if (selected != null) selected.view.setText(name(selected.key));
@@ -208,13 +233,15 @@ public class MacroService extends AccessibilityService {
         save();
     }
 
+    private List<Control> controls() {
+        List<Control> list = new ArrayList<>();
+        for (Point point : points) list.add(new Control(point.params.x, point.params.y, point.key));
+        return list;
+    }
+
     private void save() {
         if (game == null) return;
-        StringBuilder out = new StringBuilder();
-        for (Point point : points) {
-            out.append(point.params.x).append(',').append(point.params.y).append(',').append(point.key).append(';');
-        }
-        prefs.edit().putString("pts_" + game, out.toString()).apply();
+        prefs.edit().putString("pts_" + game, Profile.INSTANCE.encode(controls())).apply();
     }
 
     private void media(int key) {
@@ -250,6 +277,7 @@ public class MacroService extends AccessibilityService {
                 selected.view.setText(name(key));
                 selected = null;
                 save();
+                if (!Profile.INSTANCE.conflicts(controls()).isEmpty()) toast("Essa tecla já é usada pelo analógico WASD");
             }
             return true;
         }
