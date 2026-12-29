@@ -2,12 +2,13 @@ package app.kyvi;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
-import android.graphics.Color;
+import android.content.SharedPreferences;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
-import android.os.Handler;
-import android.os.Looper;
+import android.media.AudioManager;
+import android.os.Build;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -18,125 +19,228 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class MacroService extends AccessibilityService {
-    private final List<View> points = new ArrayList<>();
-    private final Handler handler = new Handler(Looper.getMainLooper());
+    static MacroService instance;
+    private static final int SIZE = 110;
+
+    private static class Point {
+        TextView view;
+        WindowManager.LayoutParams params;
+        int key;
+    }
+
+    private final List<Point> points = new ArrayList<>();
     private WindowManager windows;
-    private LinearLayout panel;
-    private boolean running;
+    private SharedPreferences prefs;
+    private LinearLayout panel, tools;
+    private TextView mode;
+    private Point selected;
+    private String game;
+    private boolean playing;
 
     @Override
     protected void onServiceConnected() {
         windows = (WindowManager) getSystemService(WINDOW_SERVICE);
-        panel = new LinearLayout(this);
-        WindowManager.LayoutParams params = params(40, 200);
-        TextView handle = label("Kyvi");
-        drag(handle, panel, params);
-        panel.addView(handle);
-        add("+", v -> addPoint());
-        add("▶", v -> play());
-        add("X", v -> clear());
-        windows.addView(panel, params);
+        prefs = getSharedPreferences("kyvi", MODE_PRIVATE);
+        instance = this;
     }
 
-    private void add(String text, View.OnClickListener click) {
+    void open(String pkg) {
+        close();
+        game = pkg;
+        panel = new LinearLayout(this);
+        tools = new LinearLayout(this);
+        WindowManager.LayoutParams p = params(20, 20);
+        TextView handle = label("K");
+        touch(handle, panel, p, () -> tools.setVisibility(tools.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+        panel.addView(handle);
+        panel.addView(tools);
+        tool("+", () -> {
+            if (playing) toggle();
+            add(300, 300, 0);
+            save();
+        });
+        mode = tool("▶", this::toggle);
+        tool("Apagar", this::removeSelected);
+        tool("⏮", () -> media(KeyEvent.KEYCODE_MEDIA_PREVIOUS));
+        tool("⏯", () -> media(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
+        tool("⏭", () -> media(KeyEvent.KEYCODE_MEDIA_NEXT));
+        tool("X", this::close);
+        windows.addView(panel, p);
+        for (String item : prefs.getString("pts_" + game, "").split(";")) {
+            String[] v = item.split(",");
+            if (v.length == 3) add(Integer.parseInt(v[0]), Integer.parseInt(v[1]), Integer.parseInt(v[2]));
+        }
+    }
+
+    private TextView tool(String text, Runnable action) {
         TextView button = label(text);
-        button.setOnClickListener(click);
-        panel.addView(button);
+        button.setOnClickListener(v -> action.run());
+        tools.addView(button);
+        return button;
     }
 
     private TextView label(String text) {
         TextView view = new TextView(this);
         view.setText(text);
-        view.setTextColor(Color.WHITE);
-        view.setTextSize(18);
+        view.setTextColor(0xFFFFFFFF);
+        view.setTextSize(14);
         view.setGravity(Gravity.CENTER);
-        view.setMinWidth(120);
-        view.setMinHeight(120);
-        view.setBackgroundColor(0xDD0F0A24);
+        view.setMinWidth(SIZE);
+        view.setMinHeight(SIZE);
+        view.setBackgroundColor(prefs.getInt("cor", 0xFF6D28D9));
+        view.setAlpha(0.85f);
         return view;
     }
 
     private WindowManager.LayoutParams params(int x, int y) {
         WindowManager.LayoutParams p = new WindowManager.LayoutParams(-2, -2,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT);
+        if (Build.VERSION.SDK_INT >= 28) {
+            p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
         p.gravity = Gravity.TOP | Gravity.LEFT;
         p.x = x;
         p.y = y;
         return p;
     }
 
-    private void drag(View handle, View window, WindowManager.LayoutParams p) {
+    private void touch(View handle, View window, WindowManager.LayoutParams p, Runnable click) {
         float[] start = new float[4];
+        boolean[] moved = new boolean[1];
         handle.setOnTouchListener((v, e) -> {
+            float dx = e.getRawX() - start[0];
+            float dy = e.getRawY() - start[1];
             if (e.getAction() == MotionEvent.ACTION_DOWN) {
                 start[0] = e.getRawX();
                 start[1] = e.getRawY();
                 start[2] = p.x;
                 start[3] = p.y;
+                moved[0] = false;
             } else if (e.getAction() == MotionEvent.ACTION_MOVE) {
-                p.x = (int) (start[2] + e.getRawX() - start[0]);
-                p.y = (int) (start[3] + e.getRawY() - start[1]);
-                windows.updateViewLayout(window, p);
+                if (Math.abs(dx) > 15 || Math.abs(dy) > 15) moved[0] = true;
+                if (moved[0]) {
+                    p.x = (int) (start[2] + dx);
+                    p.y = (int) (start[3] + dy);
+                    windows.updateViewLayout(window, p);
+                }
+            } else if (e.getAction() == MotionEvent.ACTION_UP) {
+                if (moved[0]) save(); else click.run();
             }
             return true;
         });
     }
 
-    private void addPoint() {
-        if (running) return;
-        TextView point = label(String.valueOf(points.size() + 1));
-        point.setBackgroundColor(0xBBEC4899);
-        WindowManager.LayoutParams p = params(300, 500);
-        drag(point, point, p);
-        windows.addView(point, p);
+    private void add(int x, int y, int key) {
+        Point point = new Point();
+        point.key = key;
+        point.view = label(name(key));
+        point.view.setWidth(SIZE);
+        point.view.setHeight(SIZE);
+        point.params = params(x, y);
+        touch(point.view, point.view, point.params, () -> {
+            if (selected != null) selected.view.setText(name(selected.key));
+            selected = point;
+            point.view.setText("Tecla?");
+        });
+        windows.addView(point.view, point.params);
         points.add(point);
     }
 
-    private void play() {
-        if (running || points.isEmpty()) return;
-        running = true;
-        List<int[]> targets = new ArrayList<>();
-        for (View point : points) {
-            int[] xy = new int[2];
-            point.getLocationOnScreen(xy);
-            xy[0] += point.getWidth() / 2;
-            xy[1] += point.getHeight() / 2;
-            targets.add(xy);
-            point.setVisibility(View.GONE);
+    private String name(int key) {
+        return key == 0 ? "?" : KeyEvent.keyCodeToString(key).replace("KEYCODE_", "");
+    }
+
+    private void toggle() {
+        playing = !playing;
+        if (selected != null) selected.view.setText(name(selected.key));
+        selected = null;
+        mode.setText(playing ? "Editar" : "▶");
+        for (Point point : points) point.view.setVisibility(playing ? View.GONE : View.VISIBLE);
+        if (playing) tools.setVisibility(View.GONE);
+    }
+
+    private void removeSelected() {
+        if (selected == null) return;
+        windows.removeView(selected.view);
+        points.remove(selected);
+        selected = null;
+        save();
+    }
+
+    private void save() {
+        if (game == null) return;
+        StringBuilder out = new StringBuilder();
+        for (Point point : points) {
+            out.append(point.params.x).append(',').append(point.params.y).append(',').append(point.key).append(';');
         }
-        for (int i = 0; i < targets.size(); i++) {
-            int[] t = targets.get(i);
-            handler.postDelayed(() -> tap(t[0], t[1]), 200 + i * 250L);
+        prefs.edit().putString("pts_" + game, out.toString()).apply();
+    }
+
+    private void media(int key) {
+        AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+        audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, key));
+        audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, key));
+    }
+
+    @Override
+    protected boolean onKeyEvent(KeyEvent e) {
+        int key = e.getKeyCode();
+        if (panel == null || key == KeyEvent.KEYCODE_BACK || key == KeyEvent.KEYCODE_HOME
+                || key == KeyEvent.KEYCODE_POWER || key == KeyEvent.KEYCODE_VOLUME_UP
+                || key == KeyEvent.KEYCODE_VOLUME_DOWN) return false;
+        if (selected != null) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN) {
+                for (Point point : points) {
+                    if (point.key == key) {
+                        point.key = 0;
+                        point.view.setText("?");
+                    }
+                }
+                selected.key = key;
+                selected.view.setText(name(key));
+                selected = null;
+                save();
+            }
+            return true;
         }
-        handler.postDelayed(() -> {
-            for (View point : points) point.setVisibility(View.VISIBLE);
-            running = false;
-        }, 200 + targets.size() * 250L);
+        if (!playing) return false;
+        for (Point point : points) {
+            if (point.key == key) {
+                if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+                    tap(point.params.x + SIZE / 2, point.params.y + SIZE / 2);
+                }
+                return true;
+            }
+        }
+        return false;
     }
 
     private void tap(int x, int y) {
         Path path = new Path();
         path.moveTo(Math.max(x, 0), Math.max(y, 0));
         dispatchGesture(new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(path, 0, 50))
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, 40))
                 .build(), null, null);
     }
 
-    private void clear() {
-        handler.removeCallbacksAndMessages(null);
-        running = false;
-        for (View point : points) windows.removeView(point);
+    private void close() {
+        if (panel == null) return;
+        for (Point point : points) windows.removeView(point.view);
         points.clear();
+        windows.removeView(panel);
+        panel = null;
+        selected = null;
+        playing = false;
     }
 
     @Override
     public void onDestroy() {
-        if (panel != null) {
-            clear();
-            windows.removeView(panel);
-        }
+        close();
+        instance = null;
         super.onDestroy();
     }
 
