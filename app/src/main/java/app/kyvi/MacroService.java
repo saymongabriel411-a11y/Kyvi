@@ -16,26 +16,35 @@ import android.view.accessibility.AccessibilityEvent;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 public class MacroService extends AccessibilityService {
     static MacroService instance;
     private static final int SIZE = 110;
+    private static final int JOY = -1;
+    private static final int RADIUS = 160;
+    private static final int STEP = 30;
 
     private static class Point {
         TextView view;
         WindowManager.LayoutParams params;
         int key;
+        GestureDescription.StrokeDescription stroke;
+        float lastX, lastY;
     }
 
     private final List<Point> points = new ArrayList<>();
+    private final Set<Integer> held = new HashSet<>();
+    private final Set<Integer> pressed = new HashSet<>();
     private WindowManager windows;
     private SharedPreferences prefs;
     private LinearLayout panel, tools;
     private TextView mode;
     private Point selected;
     private String game;
-    private boolean playing;
+    private boolean playing, busy;
 
     @Override
     protected void onServiceConnected() {
@@ -54,10 +63,10 @@ public class MacroService extends AccessibilityService {
         touch(handle, panel, p, () -> tools.setVisibility(tools.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
         panel.addView(handle);
         panel.addView(tools);
-        tool("+", () -> {
-            if (playing) toggle();
-            add(300, 300, 0);
-            save();
+        tool("+", () -> create(0));
+        tool("+JOY", () -> {
+            for (Point point : points) if (point.key == JOY) return;
+            create(JOY);
         });
         mode = tool("▶", this::toggle);
         tool("Apagar", this::removeSelected);
@@ -70,6 +79,12 @@ public class MacroService extends AccessibilityService {
             String[] v = item.split(",");
             if (v.length == 3) add(Integer.parseInt(v[0]), Integer.parseInt(v[1]), Integer.parseInt(v[2]));
         }
+    }
+
+    private void create(int key) {
+        if (playing) toggle();
+        add(300, 300, key);
+        save();
     }
 
     private TextView tool(String text, Runnable action) {
@@ -144,13 +159,14 @@ public class MacroService extends AccessibilityService {
         touch(point.view, point.view, point.params, () -> {
             if (selected != null) selected.view.setText(name(selected.key));
             selected = point;
-            point.view.setText("Tecla?");
+            point.view.setText(point.key == JOY ? "JOY *" : "Tecla?");
         });
         windows.addView(point.view, point.params);
         points.add(point);
     }
 
     private String name(int key) {
+        if (key == JOY) return "WASD";
         return key == 0 ? "?" : KeyEvent.keyCodeToString(key).replace("KEYCODE_", "");
     }
 
@@ -158,6 +174,7 @@ public class MacroService extends AccessibilityService {
         playing = !playing;
         if (selected != null) selected.view.setText(name(selected.key));
         selected = null;
+        release();
         mode.setText(playing ? "Editar" : "▶");
         for (Point point : points) point.view.setVisibility(playing ? View.GONE : View.VISIBLE);
         if (playing) tools.setVisibility(View.GONE);
@@ -186,13 +203,22 @@ public class MacroService extends AccessibilityService {
         audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, key));
     }
 
+    private static boolean isMove(int key) {
+        return key == KeyEvent.KEYCODE_W || key == KeyEvent.KEYCODE_A
+                || key == KeyEvent.KEYCODE_S || key == KeyEvent.KEYCODE_D;
+    }
+
+    private int down(int key) {
+        return held.contains(key) || pressed.contains(key) ? 1 : 0;
+    }
+
     @Override
     protected boolean onKeyEvent(KeyEvent e) {
         int key = e.getKeyCode();
         if (panel == null || key == KeyEvent.KEYCODE_BACK || key == KeyEvent.KEYCODE_HOME
                 || key == KeyEvent.KEYCODE_POWER || key == KeyEvent.KEYCODE_VOLUME_UP
                 || key == KeyEvent.KEYCODE_VOLUME_DOWN) return false;
-        if (selected != null) {
+        if (selected != null && selected.key != JOY) {
             if (e.getAction() == KeyEvent.ACTION_DOWN) {
                 for (Point point : points) {
                     if (point.key == key) {
@@ -208,27 +234,89 @@ public class MacroService extends AccessibilityService {
             return true;
         }
         if (!playing) return false;
+        boolean bound = false;
         for (Point point : points) {
-            if (point.key == key) {
-                if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
-                    tap(point.params.x + SIZE / 2, point.params.y + SIZE / 2);
-                }
-                return true;
-            }
+            if (point.key == key || (point.key == JOY && isMove(key))) bound = true;
         }
-        return false;
+        if (!bound) return false;
+        if (e.getAction() == KeyEvent.ACTION_UP) {
+            held.remove(key);
+        } else if (e.getRepeatCount() == 0) {
+            held.add(key);
+            pressed.add(key);
+        }
+        pump();
+        return true;
     }
 
-    private void tap(int x, int y) {
-        Path path = new Path();
-        path.moveTo(Math.max(x, 0), Math.max(y, 0));
-        dispatchGesture(new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(path, 0, 40))
-                .build(), null, null);
+    private void pump() {
+        if (busy) return;
+        GestureDescription.Builder gesture = new GestureDescription.Builder();
+        boolean any = false;
+        for (Point point : points) {
+            float x = point.params.x + SIZE / 2f;
+            float y = point.params.y + SIZE / 2f;
+            float tx = x, ty = y;
+            boolean want;
+            if (point.key == JOY) {
+                int dx = down(KeyEvent.KEYCODE_D) - down(KeyEvent.KEYCODE_A);
+                int dy = down(KeyEvent.KEYCODE_S) - down(KeyEvent.KEYCODE_W);
+                want = dx != 0 || dy != 0;
+                tx += dx * RADIUS;
+                ty += dy * RADIUS;
+            } else {
+                want = down(point.key) == 1;
+            }
+            if (point.stroke == null && !want) continue;
+            Path path = new Path();
+            if (point.stroke == null) {
+                point.lastX = x;
+                point.lastY = y;
+            }
+            path.moveTo(Math.max(point.lastX, 0), Math.max(point.lastY, 0));
+            float endX = want ? tx : point.lastX;
+            float endY = want ? ty : point.lastY;
+            if (endX != point.lastX || endY != point.lastY) path.lineTo(Math.max(endX, 0), Math.max(endY, 0));
+            GestureDescription.StrokeDescription next = point.stroke == null
+                    ? new GestureDescription.StrokeDescription(path, 0, STEP, true)
+                    : point.stroke.continueStroke(path, 0, STEP, want);
+            gesture.addStroke(next);
+            point.stroke = want ? next : null;
+            point.lastX = endX;
+            point.lastY = endY;
+            any = true;
+        }
+        pressed.clear();
+        if (!any) return;
+        busy = true;
+        boolean sent = dispatchGesture(gesture.build(), new GestureResultCallback() {
+            @Override
+            public void onCompleted(GestureDescription description) {
+                busy = false;
+                pump();
+            }
+
+            @Override
+            public void onCancelled(GestureDescription description) {
+                busy = false;
+                release();
+            }
+        }, null);
+        if (!sent) {
+            busy = false;
+            release();
+        }
+    }
+
+    private void release() {
+        held.clear();
+        pressed.clear();
+        for (Point point : points) point.stroke = null;
     }
 
     private void close() {
         if (panel == null) return;
+        release();
         for (Point point : points) windows.removeView(point.view);
         points.clear();
         windows.removeView(panel);
