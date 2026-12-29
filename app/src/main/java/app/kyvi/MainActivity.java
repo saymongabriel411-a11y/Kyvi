@@ -20,11 +20,11 @@ public class MainActivity extends Activity {
         root.setPadding(48, 48, 48, 48);
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.logo);
-        root.addView(logo, 320, 320);
+        root.addView(logo, 240, 240);
         TextView text = new TextView(this);
-        text.setText("Kyvi 0.1\n\nAtive o serviço de acessibilidade do Kyvi para mostrar o painel flutuante. Ele é usado só para fazer os toques da sua macro.");
+        text.setText("Kyvi 0.2\n\nAtive a acessibilidade do Kyvi. Depois, arraste o puxador rosa da borda esquerda para abrir o menu.\n\nO serviço recebe as teclas do teclado para acionar os botões que você criar.");
         text.setGravity(Gravity.CENTER);
-        text.setPadding(0, 48, 0, 48);
+        text.setPadding(0, 32, 0, 32);
         root.addView(text);
         Button button = new Button(this);
         button.setText("Ativar");
