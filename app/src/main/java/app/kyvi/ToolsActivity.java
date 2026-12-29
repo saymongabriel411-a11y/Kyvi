@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -18,6 +19,7 @@ import java.util.ArrayDeque;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import rikka.shizuku.Shizuku;
 
 public class ToolsActivity extends Activity {
     private final ArrayDeque<String> history = new ArrayDeque<>();
@@ -34,6 +36,7 @@ public class ToolsActivity extends Activity {
         root.setPadding(48, 32, 48, 32);
         LinearLayout bar = new LinearLayout(this);
         button(bar, "Voltar", this::finish);
+        button(bar, "Shizuku", this::shizuku);
         button(bar, "Copiar backup", this::backup);
         button(bar, "Restaurar backup", this::restore);
         root.addView(bar);
@@ -42,6 +45,20 @@ public class ToolsActivity extends Activity {
         log = text("Aperte teclas, botões ou clique para testar");
         root.addView(log);
         setContentView(root);
+    }
+
+    private void shizuku() {
+        try {
+            if (!Shizuku.pingBinder()) {
+                toast("Shizuku não está rodando. Abra o app Shizuku e inicie");
+            } else if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                toast("Shizuku conectado e autorizado");
+            } else {
+                Shizuku.requestPermission(1);
+            }
+        } catch (Exception e) {
+            toast("Falha no Shizuku: " + e.getMessage());
+        }
     }
 
     private TextView text(String value) {
