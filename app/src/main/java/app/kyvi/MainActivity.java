@@ -81,12 +81,13 @@ public class MainActivity extends Activity {
 
     private void openMenu(View anchor) {
         PopupMenu menu = new PopupMenu(this, anchor);
-        for (String item : new String[]{"Início", "Jogos", "Adicionar jogo", "Cores"}) menu.getMenu().add(item);
+        for (String item : new String[]{"Início", "Jogos", "Adicionar jogo", "Ferramentas", "Cores"}) menu.getMenu().add(item);
         menu.setOnMenuItemClickListener(item -> {
             String title = item.getTitle().toString();
             if (title.equals("Início")) home();
             else if (title.equals("Jogos")) games();
             else if (title.equals("Adicionar jogo")) addGame();
+            else if (title.equals("Ferramentas")) startActivity(new Intent(this, ToolsActivity.class));
             else colors();
             return true;
         });
