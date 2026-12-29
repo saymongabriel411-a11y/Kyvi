@@ -5,6 +5,7 @@ import android.accessibilityservice.GestureDescription;
 import android.content.SharedPreferences;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
 import android.os.Build;
 import android.view.Gravity;
@@ -53,27 +54,37 @@ public class MacroService extends AccessibilityService {
         instance = this;
     }
 
+    private int color() {
+        return prefs.getInt("cor", 0xFF6D28D9);
+    }
+
     void open(String pkg) {
         close();
         game = pkg;
         panel = new LinearLayout(this);
+        panel.setGravity(Gravity.CENTER_VERTICAL);
         tools = new LinearLayout(this);
+        tools.setPadding(8, 8, 8, 8);
+        tools.setBackground(Ui.round(0xEE0F0A24, 40));
         WindowManager.LayoutParams p = params(20, 20);
         TextView handle = label("K");
+        handle.setTextSize(20);
+        handle.setBackground(circle(color()));
         touch(handle, panel, p, () -> tools.setVisibility(tools.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
-        panel.addView(handle);
+        panel.addView(handle, SIZE, SIZE);
         panel.addView(tools);
-        tool("+", () -> create(0));
-        tool("+JOY", () -> {
+        tool("+ Tecla", () -> create(0));
+        tool("+ Analógico", () -> {
             for (Point point : points) if (point.key == JOY) return;
             create(JOY);
         });
-        mode = tool("▶", this::toggle);
+        mode = tool("▶ Jogar", this::toggle);
+        mode.setBackground(Ui.round(color(), 32));
         tool("Apagar", this::removeSelected);
         tool("⏮", () -> media(KeyEvent.KEYCODE_MEDIA_PREVIOUS));
         tool("⏯", () -> media(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
         tool("⏭", () -> media(KeyEvent.KEYCODE_MEDIA_NEXT));
-        tool("X", this::close);
+        tool("✕", this::close);
         windows.addView(panel, p);
         for (String item : prefs.getString("pts_" + game, "").split(";")) {
             String[] v = item.split(",");
@@ -89,8 +100,12 @@ public class MacroService extends AccessibilityService {
 
     private TextView tool(String text, Runnable action) {
         TextView button = label(text);
+        button.setBackground(Ui.round(Ui.CARD, 32));
+        button.setPadding(24, 0, 24, 0);
         button.setOnClickListener(v -> action.run());
-        tools.addView(button);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, 90);
+        p.setMargins(5, 0, 5, 0);
+        tools.addView(button, p);
         return button;
     }
 
@@ -98,13 +113,17 @@ public class MacroService extends AccessibilityService {
         TextView view = new TextView(this);
         view.setText(text);
         view.setTextColor(0xFFFFFFFF);
-        view.setTextSize(14);
+        view.setTextSize(12);
         view.setGravity(Gravity.CENTER);
-        view.setMinWidth(SIZE);
-        view.setMinHeight(SIZE);
-        view.setBackgroundColor(prefs.getInt("cor", 0xFF6D28D9));
-        view.setAlpha(0.85f);
+        view.setMaxLines(1);
+        view.setMinWidth(90);
         return view;
+    }
+
+    private GradientDrawable circle(int fill) {
+        GradientDrawable d = Ui.round(fill, SIZE / 2f);
+        d.setStroke(4, 0xFFFFFFFF);
+        return d;
     }
 
     private WindowManager.LayoutParams params(int x, int y) {
@@ -155,11 +174,12 @@ public class MacroService extends AccessibilityService {
         point.view = label(name(key));
         point.view.setWidth(SIZE);
         point.view.setHeight(SIZE);
+        point.view.setBackground(circle(color() & 0xAAFFFFFF));
         point.params = params(x, y);
         touch(point.view, point.view, point.params, () -> {
             if (selected != null) selected.view.setText(name(selected.key));
             selected = point;
-            point.view.setText(point.key == JOY ? "JOY *" : "Tecla?");
+            point.view.setText(point.key == JOY ? "WASD *" : "Tecla?");
         });
         windows.addView(point.view, point.params);
         points.add(point);
@@ -175,7 +195,7 @@ public class MacroService extends AccessibilityService {
         if (selected != null) selected.view.setText(name(selected.key));
         selected = null;
         release();
-        mode.setText(playing ? "Editar" : "▶");
+        mode.setText(playing ? "✎ Editar" : "▶ Jogar");
         for (Point point : points) point.view.setVisibility(playing ? View.GONE : View.VISIBLE);
         if (playing) tools.setVisibility(View.GONE);
     }

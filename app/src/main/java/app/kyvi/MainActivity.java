@@ -10,7 +10,7 @@ import android.provider.Settings;
 import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.View;
-import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
 import android.widget.ScrollView;
@@ -33,15 +33,25 @@ public class MainActivity extends Activity {
         prefs = getSharedPreferences("kyvi", MODE_PRIVATE);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xFF0F0A24);
-        root.setPadding(32, 24, 32, 24);
+        root.setBackgroundColor(Ui.BG);
+        root.setPadding(dp(24), dp(12), dp(24), dp(12));
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.logo);
+        header.addView(logo, dp(40), dp(40));
+        TextView title = view("Kyvi", 24);
+        title.setPadding(dp(12), 0, 0, 0);
+        header.addView(title);
+        root.addView(header);
         ScrollView scroll = new ScrollView(this);
         content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(content);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        Button menu = new Button(this);
-        menu.setText("☰ Menu");
+        TextView menu = view("☰  Menu", 16);
+        menu.setBackground(Ui.round(Ui.CARD, dp(24)));
+        menu.setPadding(dp(20), dp(12), dp(20), dp(12));
         menu.setOnClickListener(this::openMenu);
         root.addView(menu, -2, -2);
         setContentView(root);
@@ -50,7 +60,23 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        refresh();
+    }
+
+    private void refresh() {
         if (showingGames) games(); else home();
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private TextView view(String value, int size) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(size);
+        view.setTextColor(0xFFFFFFFF);
+        return view;
     }
 
     private void openMenu(View anchor) {
@@ -67,33 +93,38 @@ public class MainActivity extends Activity {
         menu.show();
     }
 
-    private void text(String value, int size) {
-        TextView view = new TextView(this);
-        view.setText(value);
-        view.setTextSize(size);
-        view.setTextColor(0xFFFFFFFF);
-        view.setPadding(0, 12, 0, 12);
-        content.addView(view);
+    private LinearLayout card() {
+        LinearLayout card = new LinearLayout(this);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(Ui.round(Ui.CARD, dp(16)));
+        card.setPadding(dp(16), dp(12), dp(16), dp(12));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.topMargin = dp(10);
+        content.addView(card, p);
+        return card;
     }
 
-    private void button(String value, Runnable action) {
-        Button view = new Button(this);
-        view.setText(value);
-        view.setTextColor(0xFFFFFFFF);
-        view.setBackgroundColor(prefs.getInt("cor", COLORS[0]));
-        view.setOnClickListener(v -> action.run());
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
-        p.setMargins(0, 8, 0, 8);
-        content.addView(view, p);
+    private void row(String label, String action, Runnable run) {
+        LinearLayout card = card();
+        card.addView(view(label, 16), new LinearLayout.LayoutParams(0, -2, 1));
+        if (action != null) pill(card, action, prefs.getInt("cor", COLORS[0]), run);
+    }
+
+    private void pill(LinearLayout card, String text, int color, Runnable run) {
+        TextView pill = view(text, 14);
+        pill.setBackground(Ui.round(color, dp(20)));
+        pill.setPadding(dp(18), dp(10), dp(18), dp(10));
+        pill.setOnClickListener(v -> run.run());
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+        p.leftMargin = dp(8);
+        card.addView(pill, p);
     }
 
     private void home() {
         showingGames = false;
         content.removeAllViews();
-        text("Kyvi 0.2", 28);
-        boolean on = MacroService.instance != null;
-        text(on ? "Serviço: ativado" : "Serviço: desativado", 16);
-        if (!on) button("Ativar acessibilidade", () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        if (MacroService.instance != null) row("●  Serviço ativado", null, null);
+        else row("○  Serviço desativado", "Ativar", () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         boolean keyboard = false;
         boolean mouse = false;
         for (int id : InputDevice.getDeviceIds()) {
@@ -102,10 +133,9 @@ public class MainActivity extends Activity {
             if (d.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC) keyboard = true;
             if ((d.getSources() & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE) mouse = true;
         }
-        text("Teclado: " + (keyboard ? "conectado" : "não encontrado"), 16);
-        text("Mouse: " + (mouse ? "conectado" : "não encontrado"), 16);
-        button("Atualizar", this::home);
-        button("Meus jogos", this::games);
+        row("Teclado: " + (keyboard ? "conectado" : "não encontrado"), "Atualizar", this::home);
+        row("Mouse: " + (mouse ? "conectado (mira ainda não funciona)" : "não encontrado"), null, null);
+        row("Seus jogos", "Abrir", this::games);
     }
 
     private Set<String> saved() {
@@ -115,25 +145,30 @@ public class MainActivity extends Activity {
     private void games() {
         showingGames = true;
         content.removeAllViews();
-        text("Jogos", 24);
         for (String pkg : saved()) {
             Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
             if (launch == null) continue;
-            String name;
+            LinearLayout card = card();
+            String name = pkg;
             try {
+                ImageView icon = new ImageView(this);
+                icon.setImageDrawable(getPackageManager().getApplicationIcon(pkg));
+                card.addView(icon, dp(40), dp(40));
                 name = getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg, 0)).toString();
-            } catch (Exception e) {
-                name = pkg;
+            } catch (Exception ignored) {
             }
-            button("Entrar para jogar: " + name, () -> play(pkg, launch));
-            button("Remover " + name, () -> {
+            TextView label = view(name, 16);
+            label.setPadding(dp(12), 0, 0, 0);
+            card.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+            pill(card, "▶  Entrar para jogar", prefs.getInt("cor", COLORS[0]), () -> play(pkg, launch));
+            pill(card, "Remover", 0xFF3A3360, () -> {
                 Set<String> set = saved();
                 set.remove(pkg);
                 prefs.edit().putStringSet("jogos", set).apply();
                 games();
             });
         }
-        button("Adicionar jogo", this::addGame);
+        if (content.getChildCount() == 0) row("Nenhum jogo ainda. Toque em Menu > Adicionar jogo.", null, null);
     }
 
     private void play(String pkg, Intent launch) {
@@ -164,7 +199,7 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Cor do Kyvi")
                 .setItems(COLOR_NAMES, (dialog, i) -> {
                     prefs.edit().putInt("cor", COLORS[i]).apply();
-                    if (showingGames) games(); else home();
+                    refresh();
                 }).show();
     }
 }
