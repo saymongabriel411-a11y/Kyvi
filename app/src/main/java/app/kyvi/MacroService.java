@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
 import android.view.*;
 import android.view.accessibility.AccessibilityEvent;
 import android.widget.*;
@@ -18,63 +19,97 @@ public class MacroService extends AccessibilityService {
         int key, x, y;
     }
 
+    private static final int[] COLORS = {0xFF4C8DFF, 0xFFEC4899, 0xFF3FCF8E, 0xFFFF9F43, 0xFFA66BFF};
     private final List<Target> targets = new ArrayList<>();
     private WindowManager windows;
     private SharedPreferences prefs;
-    private LinearLayout panel;
-    private View handle;
+    private GridLayout menu;
+    private TextView fab;
     private Target selected;
     private boolean playing;
     private float alpha;
+    private int color;
 
     @Override
     protected void onServiceConnected() {
         windows = (WindowManager) getSystemService(WINDOW_SERVICE);
         prefs = getSharedPreferences("kyvi", MODE_PRIVATE);
         alpha = prefs.getFloat("alpha", 0.9f);
+        color = prefs.getInt("color", 0);
 
-        panel = new LinearLayout(this);
-        add("+ Botão", v -> addTarget(0, 500, 400));
-        add("Jogar", v -> play());
-        add("Visual", v -> fade());
+        menu = new GridLayout(this);
+        menu.setColumnCount(3);
+        add("+ Botão", v -> addTarget(0, 700, 400));
         add("Apagar", v -> remove());
-        add("Fechar", v -> close());
-        panel.setVisibility(View.GONE);
-        windows.addView(panel, params(60, 40));
-
-        // Puxador: arraste da borda para dentro para abrir
-        handle = new View(this);
-        handle.setBackground(shape(0xCCEC4899, 20));
-        float[] start = new float[1];
-        handle.setOnTouchListener((v, e) -> {
-            if (e.getAction() == MotionEvent.ACTION_DOWN) start[0] = e.getRawX();
-            if (e.getAction() == MotionEvent.ACTION_UP && e.getRawX() - start[0] > 50) open();
-            return true;
+        add("Jogar", v -> play());
+        add("Cor", v -> {
+            color = (color + 1) % COLORS.length;
+            prefs.edit().putInt("color", color).apply();
+            paint();
         });
-        WindowManager.LayoutParams p = params(0, 250);
-        p.width = 36;
-        p.height = 220;
-        windows.addView(handle, p);
+        add("Transparência", v -> {
+            alpha = alpha <= 0.35f ? 0.9f : alpha - 0.2f;
+            prefs.edit().putFloat("alpha", alpha).apply();
+            paint();
+        });
+        add("Fechar", v -> close());
+        add("⏮", v -> media(KeyEvent.KEYCODE_MEDIA_PREVIOUS));
+        add("⏯ Música", v -> media(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
+        add("⏭", v -> media(KeyEvent.KEYCODE_MEDIA_NEXT));
+        menu.setVisibility(View.GONE);
+        windows.addView(menu, params(170, 40));
+
+        fab = label("K");
+        WindowManager.LayoutParams p = params(30, 40);
+        drag(fab, p, null, () -> {
+            if (menu.getVisibility() == View.VISIBLE) close();
+            else open();
+        });
+        windows.addView(fab, p);
 
         for (String item : prefs.getString("profile", "").split(";")) {
             String[] s = item.split(",");
             if (s.length == 3) addTarget(Integer.parseInt(s[0]), Integer.parseInt(s[1]), Integer.parseInt(s[2]));
         }
+        deselect();
         for (Target t : targets) t.view.setVisibility(View.GONE);
-        selected = null;
+        paint();
+    }
+
+    private void drag(View view, WindowManager.LayoutParams p, Runnable press, Runnable click) {
+        float[] s = new float[5];
+        view.setOnTouchListener((v, e) -> {
+            float dx = e.getRawX() - s[0], dy = e.getRawY() - s[1];
+            if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                s[0] = e.getRawX();
+                s[1] = e.getRawY();
+                s[2] = p.x;
+                s[3] = p.y;
+                s[4] = 0;
+                if (press != null) press.run();
+            } else if (e.getAction() == MotionEvent.ACTION_MOVE && Math.hypot(dx, dy) > 15) {
+                s[4] = 1;
+                p.x = (int) (s[2] + dx);
+                p.y = (int) (s[3] + dy);
+                windows.updateViewLayout(view, p);
+            } else if (e.getAction() == MotionEvent.ACTION_UP && s[4] == 0 && click != null) {
+                click.run();
+            }
+            return true;
+        });
     }
 
     private void open() {
         playing = false;
-        handle.setAlpha(1f);
-        panel.setVisibility(View.VISIBLE);
+        menu.setVisibility(View.VISIBLE);
         for (Target t : targets) t.view.setVisibility(View.VISIBLE);
+        paint();
     }
 
     private void close() {
+        deselect();
         save();
-        selected = null;
-        panel.setVisibility(View.GONE);
+        menu.setVisibility(View.GONE);
         for (Target t : targets) t.view.setVisibility(View.GONE);
     }
 
@@ -87,45 +122,49 @@ public class MacroService extends AccessibilityService {
         }
         close();
         playing = true;
-        handle.setAlpha(0.3f);
+        fab.setAlpha(0.3f);
     }
 
-    private void fade() {
-        alpha = alpha <= 0.35f ? 0.9f : alpha - 0.2f;
-        for (Target t : targets) t.view.setAlpha(alpha);
-        panel.setAlpha(alpha);
-        prefs.edit().putFloat("alpha", alpha).apply();
+    private void paint() {
+        for (int i = 0; i < menu.getChildCount(); i++) style(menu.getChildAt(i), 20);
+        for (Target t : targets) style(t.view, 70);
+        style(fab, 70);
+    }
+
+    private void style(View view, int radius) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(0xEE171B22);
+        d.setCornerRadius(radius);
+        d.setStroke(4, COLORS[color]);
+        view.setBackground(d);
+        view.setAlpha(alpha);
+    }
+
+    private void media(int key) {
+        AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+        audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, key));
+        audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, key));
     }
 
     private void addTarget(int key, int x, int y) {
         Target t = new Target();
         t.key = key;
         t.view = label(name(key));
-        t.view.setBackground(shape(0xCC0F0A24, 70));
-        t.view.setAlpha(alpha);
         t.p = params(x, y);
-        float[] s = new float[4];
-        t.view.setOnTouchListener((v, e) -> {
-            if (e.getAction() == MotionEvent.ACTION_DOWN) {
-                select(t);
-                s[0] = e.getRawX();
-                s[1] = e.getRawY();
-                s[2] = t.p.x;
-                s[3] = t.p.y;
-            } else if (e.getAction() == MotionEvent.ACTION_MOVE) {
-                t.p.x = (int) (s[2] + e.getRawX() - s[0]);
-                t.p.y = (int) (s[3] + e.getRawY() - s[1]);
-                windows.updateViewLayout(t.view, t.p);
-            }
-            return true;
-        });
+        drag(t.view, t.p, () -> select(t), null);
         windows.addView(t.view, t.p);
         targets.add(t);
+        style(t.view, 70);
         select(t);
     }
 
-    private void select(Target t) {
+    private void deselect() {
         if (selected != null) selected.view.setText(name(selected.key));
+        selected = null;
+    }
+
+    private void select(Target t) {
+        deselect();
         selected = t;
         t.view.setText("Tecla?");
     }
@@ -139,6 +178,7 @@ public class MacroService extends AccessibilityService {
         windows.removeView(selected.view);
         targets.remove(selected);
         selected = null;
+        save();
     }
 
     private void save() {
@@ -156,8 +196,7 @@ public class MacroService extends AccessibilityService {
         if (selected != null) {
             if (down) {
                 selected.key = key;
-                selected.view.setText(name(key));
-                selected = null;
+                deselect();
                 save();
             }
             return true;
@@ -182,26 +221,17 @@ public class MacroService extends AccessibilityService {
 
     private void add(String text, View.OnClickListener click) {
         TextView button = label(text);
-        button.setBackground(shape(0xEE0F0A24, 30));
         button.setOnClickListener(click);
-        panel.addView(button);
-    }
-
-    private GradientDrawable shape(int color, int radius) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(radius);
-        d.setStroke(3, 0xFFEC4899);
-        return d;
+        menu.addView(button);
     }
 
     private TextView label(String text) {
         TextView view = new TextView(this);
         view.setText(text);
         view.setTextColor(0xFFFFFFFF);
-        view.setTextSize(15);
+        view.setTextSize(14);
         view.setGravity(Gravity.CENTER);
-        view.setMinWidth(140);
+        view.setMinWidth(130);
         view.setMinHeight(130);
         view.setPadding(20, 0, 20, 0);
         return view;
@@ -220,11 +250,11 @@ public class MacroService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
-        if (handle != null) {
+        if (fab != null) {
             save();
             for (Target t : targets) windows.removeView(t.view);
-            windows.removeView(panel);
-            windows.removeView(handle);
+            windows.removeView(menu);
+            windows.removeView(fab);
         }
         super.onDestroy();
     }

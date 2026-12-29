@@ -22,7 +22,7 @@ public class MainActivity extends Activity {
         logo.setImageResource(R.drawable.logo);
         root.addView(logo, 240, 240);
         TextView text = new TextView(this);
-        text.setText("Kyvi 0.2\n\nAtive a acessibilidade do Kyvi. Depois, arraste o puxador rosa da borda esquerda para abrir o menu.\n\nO serviço recebe as teclas do teclado para acionar os botões que você criar.");
+        text.setText("Kyvi 0.2\n\nAtive a acessibilidade do Kyvi. Depois, toque no botão K para abrir o menu.\n\nO serviço recebe as teclas do teclado para acionar os botões que você criar.");
         text.setGravity(Gravity.CENTER);
         text.setPadding(0, 32, 0, 32);
         root.addView(text);
