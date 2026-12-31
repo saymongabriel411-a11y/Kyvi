@@ -19,6 +19,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import app.kyvi.core.Control;
 import app.kyvi.core.Profile;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -42,13 +43,16 @@ public class MacroService extends AccessibilityService {
     private final List<Point> points = new ArrayList<>();
     private final Set<Integer> held = new HashSet<>();
     private final Set<Integer> pressed = new HashSet<>();
+    private final ArrayDeque<String> undo = new ArrayDeque<>();
+    private final ArrayDeque<String> redo = new ArrayDeque<>();
     private WindowManager windows;
     private SharedPreferences prefs;
-    private LinearLayout panel, tools;
+    private LinearLayout panel, tools, row;
     private TextView mode;
     private Point selected;
     private String game;
     private boolean playing, busy;
+    private int size = SIZE;
 
     @Override
     protected void onServiceConnected() {
@@ -64,18 +68,23 @@ public class MacroService extends AccessibilityService {
     void open(String pkg) {
         close();
         game = pkg;
+        size = prefs.getInt("size_" + game, SIZE);
+        undo.clear();
+        redo.clear();
         panel = new LinearLayout(this);
         panel.setGravity(Gravity.CENTER_VERTICAL);
         tools = new LinearLayout(this);
+        tools.setOrientation(LinearLayout.VERTICAL);
         tools.setPadding(8, 8, 8, 8);
         tools.setBackground(Ui.round(0xEE0F0A24, 40));
         WindowManager.LayoutParams p = params(20, 20);
         TextView handle = label("K");
         handle.setTextSize(20);
-        handle.setBackground(circle(color()));
+        handle.setBackground(circle(color(), SIZE));
         touch(handle, panel, p, () -> tools.setVisibility(tools.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
         panel.addView(handle, SIZE, SIZE);
         panel.addView(tools);
+        newRow();
         tool("+ Tecla", () -> create(0));
         tool("+ Analógico", () -> {
             for (Point point : points) if (point.key == JOY) return;
@@ -83,17 +92,59 @@ public class MacroService extends AccessibilityService {
         });
         mode = tool("▶ Jogar", this::toggle);
         mode.setBackground(Ui.round(color(), 32));
-        tool("Duplicar", this::duplicate);
-        tool("Apagar", this::removeSelected);
-        tool("Opacidade", this::opacity);
         tool("⏮", () -> media(KeyEvent.KEYCODE_MEDIA_PREVIOUS));
         tool("⏯", () -> media(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
         tool("⏭", () -> media(KeyEvent.KEYCODE_MEDIA_NEXT));
         tool("✕", this::close);
+        newRow();
+        tool("Duplicar", this::duplicate);
+        tool("Apagar", this::removeSelected);
+        tool("Desfazer", () -> history(undo, redo));
+        tool("Refazer", () -> history(redo, undo));
+        tool("Tamanho", this::resize);
+        tool("Opacidade", this::opacity);
         windows.addView(panel, p);
+        load();
+    }
+
+    private void load() {
         for (Control c : Profile.INSTANCE.decode(prefs.getString("pts_" + game, ""))) {
             add(c.getX(), c.getY(), c.getKey());
         }
+    }
+
+    private void reload() {
+        release();
+        selected = null;
+        for (Point point : points) windows.removeView(point.view);
+        points.clear();
+        load();
+    }
+
+    private void history(ArrayDeque<String> from, ArrayDeque<String> to) {
+        if (playing || from.isEmpty()) {
+            toast(playing ? "Volte para a edição" : "Nada para mudar");
+            return;
+        }
+        to.push(prefs.getString("pts_" + game, ""));
+        prefs.edit().putString("pts_" + game, from.pop()).apply();
+        reload();
+    }
+
+    private void resize() {
+        if (playing) return;
+        int next = size == 90 ? 110 : size == 110 ? 150 : 90;
+        int shift = (size - next) / 2;
+        for (Point point : points) {
+            point.params.x += shift;
+            point.params.y += shift;
+        }
+        size = next;
+        prefs.edit().putInt("size_" + game, size)
+                .putString("pts_" + game, Profile.INSTANCE.encode(controls())).apply();
+        undo.clear();
+        redo.clear();
+        reload();
     }
 
     private void create(int key) {
@@ -107,7 +158,7 @@ public class MacroService extends AccessibilityService {
             toast("Toque em uma tecla na tela para duplicar");
             return;
         }
-        add(selected.params.x + SIZE, selected.params.y, 0);
+        add(selected.params.x + size, selected.params.y, 0);
         save();
     }
 
@@ -122,6 +173,12 @@ public class MacroService extends AccessibilityService {
         Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
     }
 
+    private void newRow() {
+        row = new LinearLayout(this);
+        row.setPadding(0, 4, 0, 4);
+        tools.addView(row);
+    }
+
     private TextView tool(String text, Runnable action) {
         TextView button = label(text);
         button.setBackground(Ui.round(Ui.CARD, 32));
@@ -129,7 +186,7 @@ public class MacroService extends AccessibilityService {
         button.setOnClickListener(v -> action.run());
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, 90);
         p.setMargins(4, 0, 4, 0);
-        tools.addView(button, p);
+        row.addView(button, p);
         return button;
     }
 
@@ -144,8 +201,8 @@ public class MacroService extends AccessibilityService {
         return view;
     }
 
-    private GradientDrawable circle(int fill) {
-        GradientDrawable d = Ui.round(fill, SIZE / 2f);
+    private GradientDrawable circle(int fill, int diameter) {
+        GradientDrawable d = Ui.round(fill, diameter / 2f);
         d.setStroke(4, 0xFFFFFFFF);
         return d;
     }
@@ -186,7 +243,8 @@ public class MacroService extends AccessibilityService {
                     windows.updateViewLayout(window, p);
                 }
             } else if (e.getAction() == MotionEvent.ACTION_UP) {
-                if (moved[0]) save(); else click.run();
+                if (!moved[0]) click.run();
+                else if (window != panel) save();
             }
             return true;
         });
@@ -196,9 +254,9 @@ public class MacroService extends AccessibilityService {
         Point point = new Point();
         point.key = key;
         point.view = label(name(key));
-        point.view.setWidth(SIZE);
-        point.view.setHeight(SIZE);
-        point.view.setBackground(circle(color() & 0xAAFFFFFF));
+        point.view.setWidth(size);
+        point.view.setHeight(size);
+        point.view.setBackground(circle(color() & 0xAAFFFFFF, size));
         point.view.setAlpha(prefs.getFloat("alpha", 1f));
         point.params = params(x, y);
         touch(point.view, point.view, point.params, () -> {
@@ -241,7 +299,12 @@ public class MacroService extends AccessibilityService {
 
     private void save() {
         if (game == null) return;
-        prefs.edit().putString("pts_" + game, Profile.INSTANCE.encode(controls())).apply();
+        String now = Profile.INSTANCE.encode(controls());
+        String old = prefs.getString("pts_" + game, "");
+        if (now.equals(old)) return;
+        undo.push(old);
+        redo.clear();
+        prefs.edit().putString("pts_" + game, now).apply();
     }
 
     private void media(int key) {
@@ -302,8 +365,8 @@ public class MacroService extends AccessibilityService {
         GestureDescription.Builder gesture = new GestureDescription.Builder();
         boolean any = false;
         for (Point point : points) {
-            float x = point.params.x + SIZE / 2f;
-            float y = point.params.y + SIZE / 2f;
+            float x = point.params.x + size / 2f;
+            float y = point.params.y + size / 2f;
             float tx = x, ty = y;
             boolean want;
             if (point.key == JOY) {
